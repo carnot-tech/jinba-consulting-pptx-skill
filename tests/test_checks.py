@@ -1145,21 +1145,60 @@ class StructureF(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("OK", r.stdout)
 
+    def test_check_all_prints_utf8_under_cp932_stdio(self):
+        # #50 (sngyo の指摘): check_all 自身の出力もロケールの codec ではなく
+        # UTF-8 で出す。cp932 の stdout に U+2014 (—) の入った WARN 行を出すと、
+        # 直していない版では UnicodeEncodeError で落ち、終了コード 1 になる
+        # （FAIL ありと同じコードで、クラッシュが 2 として報告されない）。
+        # ドライバのソースは ASCII だけにする（\uXXXX エスケープで非 ASCII を
+        # 表す）。PYTHONIOENCODING=cp932 だと stdin も cp932 で読まれるため、
+        # UTF-8 の文字を直接書くと子プロセス側で文字化けする。
+        driver = "\n".join([
+            "import subprocess, sys",
+            "sys.path.insert(0, %r)" % str(ROOT / "scripts"),
+            "import check_all",
+            "def fake_run(cmd):",
+            "    if 'check_deck.py' in cmd[1]:",
+            "        return subprocess.CompletedProcess(cmd, 0, 'WARN p1: x \\u2014 \\u00a71.1\\n0 FAIL / 1 WARN\\n=== \\u30bf\\u30a4\\u30c8\\u30eb\\u4e00\\u89a7\\nTitle\\n\\n', '')",
+            "    return subprocess.CompletedProcess(cmd, 0, 'layout OK\\n', '')",
+            "check_all.run = fake_run",
+            "sys.argv = ['check_all.py', '/tmp/nonexistent/deck.html']",
+            "try:",
+            "    check_all.main()",
+            "except SystemExit as e:",
+            "    print('EXIT', e.code)",
+            "    raise SystemExit(0 if e.code == 0 else 1)",
+        ])
+        import os
+        env = dict(os.environ)
+        env.update({"PYTHONUTF8": "0", "PYTHONIOENCODING": "cp932",
+                    "LC_ALL": "C", "LANG": "C"})
+        r = subprocess.run([sys.executable, "-"], input=driver,
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("EXIT 0", r.stdout)
+
     def test_check_all_run_keeps_plain_output_and_missing_command(self):
         # 対照: ASCII の出力と、存在しないコマンドの扱いは変わらない。
-        # UTF-8 として読めないバイトが混ざってもデコードで落ちない
         sys.path.insert(0, str(ROOT / "scripts"))
         import check_all
         r = check_all.run([sys.executable, "-c", "print('ok')"])
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout.strip(), "ok")
+        r = check_all.run(["no-such-command-xyz"])
+        self.assertEqual(r.returncode, 127)
+        self.assertIn("見つからない", r.stderr)
+
+    def test_check_all_run_replaces_undecodable_bytes(self):
+        # errors="replace" の固定: UTF-8 として読めないバイトが混ざっても
+        # デコードで落ちず、U+FFFD に置き換える。この修正で入れた挙動なので
+        # 修正前は UnicodeDecodeError になる（対照テストではない）。
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import check_all
         r = check_all.run([sys.executable, "-c",
                            "import sys; sys.stdout.buffer.write(b'\\xff\\xfe')"])
         self.assertEqual(r.returncode, 0)
         self.assertIn("\ufffd", r.stdout)
-        r = check_all.run(["no-such-command-xyz"])
-        self.assertEqual(r.returncode, 127)
-        self.assertIn("見つからない", r.stderr)
 
     def test_sources_file_required(self):
         with tempfile.TemporaryDirectory() as d:

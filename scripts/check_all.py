@@ -47,6 +47,12 @@ def finished(name, p):
 
 
 def main():
+    # 自身の出力も UTF-8 にする。ロケールの codec（日本語 Windows では cp932）の
+    # ままでは、FAIL/WARN 行の「— §x.y」や errors="replace" の U+FFFD を
+    # 出すときに UnicodeEncodeError になり、終了コード 1（FAIL ありと同じ）で
+    # 落ちてしまう (#50)。パイプ・ファイル・SKILL.md の手順でも同じ。
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
