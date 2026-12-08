@@ -25,8 +25,18 @@ DONE = {
 
 
 def run(cmd):
+    # 子プロセスの出力は UTF-8 と決め打ちする。encoding を指定しないと
+    # ロケールの codec（日本語 Windows では cp932）で読んでしまい、
+    # check_deck.py / check_layout.mjs の UTF-8 出力で UnicodeDecodeError
+    # になる (#50)。子プロセスの Python にも同じ UTF-8 を渡す。
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     try:
-        return subprocess.run(cmd, capture_output=True, text=True)
+        # errors="replace": 子プロセスが落ちたときの stderr にロケール文字が
+        # 混ざっていても、デコードで落ちずに「最後まで動いていない」で
+        # 終了コード 2 にする（この関数の契約）。有効な UTF-8 出力はそのまま読める。
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     except FileNotFoundError as e:
         return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]} が見つからない（PATH を確認）: {e}")
 
@@ -37,6 +47,12 @@ def finished(name, p):
 
 
 def main():
+    # 自身の出力も UTF-8 にする。ロケールの codec（日本語 Windows では cp932）の
+    # ままでは、FAIL/WARN 行の「— §x.y」や errors="replace" の U+FFFD を
+    # 出すときに UnicodeEncodeError になり、終了コード 1（FAIL ありと同じ）で
+    # 落ちてしまう (#50)。パイプ・ファイル・SKILL.md の手順でも同じ。
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
