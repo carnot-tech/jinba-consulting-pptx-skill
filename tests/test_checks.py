@@ -856,6 +856,66 @@ class PptxCssZoom(unittest.TestCase):
         self.assertAlmostEqual(zoomed[2], 3.0, delta=0.1)    # 罫線 5px×0.8
 
 
+@unittest.skipUnless(_has_pptx() and _has_chrome(), "python-pptx・Node・Chrome が要る")
+class PptxBulletLineBreak(unittest.TestCase):
+    """html_to_pptx：箇条の中の <br> で分かれた2行目以降を、1行目の文字の頭に揃える（slide-rules §7.3 のぶら下げ）"""
+
+    HTML = ('<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>'
+            '@page{size:338.67mm 190.5mm;margin:0}body{margin:0}'
+            '.s{width:338.67mm;height:190.5mm;position:relative;page-break-after:always;background:#fff}'
+            'ul{position:absolute;left:80px;top:80px;width:600px;margin:0;padding:0;list-style:none;font-size:16px;line-height:24px}'
+            'li{position:relative;padding-left:20px}'
+            'li::before{content:"•";position:absolute;left:0}'
+            'p{position:absolute;left:80px;top:300px;margin:0;font-size:16px;line-height:24px}'
+            'table{position:absolute;left:80px;top:400px;border-collapse:collapse;font-size:16px;line-height:24px}'
+            'td{width:400px;padding:0;border:1px solid #999}td ul{position:static;width:auto}'
+            '</style></head><body><section class="s">'
+            '<ul><li>承認待ちは平均3日<br>差し戻しが2割ある</li><li>窓口を1つにまとめる</li></ul>'
+            '<p>承認の流れを見直す<br>窓口は1つにする</p>'
+            '<table><tr><td><ul><li>申請は月に40件<br>うち8件が差し戻し</li></ul></td></tr></table>'
+            '</section></body></html>')
+
+    def paragraphs(self):
+        from pptx import Presentation
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "deck.html"
+            p.write_text(self.HTML, encoding="utf8")
+            out = Path(d) / "deck.pptx"
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "html_to_pptx.py"), str(p), str(out)],
+                           capture_output=True, text=True, check=True)
+            got = {}
+            for sh in Presentation(str(out)).slides[0].shapes:
+                frames = [sh.text_frame] if sh.has_text_frame else []
+                if getattr(sh, "has_table", False) and sh.has_table:
+                    frames = [c.text_frame for r in sh.table.rows for c in r.cells]
+                for tf in frames:
+                    for para in tf.paragraphs:
+                        pPr = para._p.pPr
+                        got[para.text] = (int(pPr.get("marL", 0)), int(pPr.get("indent", 0)),
+                                          pPr.find("{http://schemas.openxmlformats.org/drawingml/2006/main}buChar") is not None)
+            return got
+
+    def test_line_after_br_keeps_hanging_indent(self):
+        got = self.paragraphs()
+        first, second = got["承認待ちは平均3日"], got["差し戻しが2割ある"]
+        self.assertTrue(first[2])                 # 1行目は箇条書き書式
+        self.assertGreater(first[0], 0)
+        self.assertEqual(second[0], first[0])     # 2行目の左余白は1行目と同じ
+        self.assertEqual(second[1], 0)            # 2行目は字下げなし（文字の頭が揃う）
+        self.assertFalse(second[2])               # 2行目に行頭記号は付けない
+
+    def test_table_cell_line_after_br_keeps_hanging_indent(self):
+        got = self.paragraphs()
+        first, second = got["申請は月に40件"], got["うち8件が差し戻し"]
+        self.assertGreater(first[0], 0)
+        self.assertEqual((second[0], second[1], second[2]), (first[0], 0, False))
+
+    def test_next_bullet_and_plain_text_are_unchanged(self):
+        got = self.paragraphs()
+        self.assertTrue(got["窓口を1つにまとめる"][2])          # 次の箇条は箇条書き書式のまま
+        self.assertEqual(got["窓口は1つにする"][0], 0)          # 箇条でない文の <br> には左余白を付けない
+
+
 @unittest.skipUnless(_has_pptx() and _has_playwright(), "python-pptx と playwright が要る")
 class PptxVideoAndExternal(unittest.TestCase):
     """html_to_pptx：<video> を動画として埋め込む／--external で section.internal を除く"""

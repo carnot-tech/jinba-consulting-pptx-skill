@@ -126,7 +126,8 @@ const collect = () => {
           cur.runs.push({ text: tt(n.parentElement, t), ...runStyle(n.parentElement) });
         } else if (n.nodeType === 1) {
           if (!visible(n) || MEDIA.has(n.tagName.toLowerCase())) continue;
-          if (n.tagName === "BR") { newPara(block); continue; }
+          // <br> で続く行には目印を付ける（箇条の2行目を、1行目の文字の頭に揃えるため。html_to_pptx.py の fill_runs）
+          if (n.tagName === "BR") { const prev = cur; newPara(block); if (prev) cur.br = true; continue; }
           const disp = getComputedStyle(n).display;
           if (INLINE.has(disp)) { walk(n, block); continue; }
           // ブロック: 新しい段落で中身を読む
@@ -347,7 +348,7 @@ const collect = () => {
         if (mk) { paras[0].bullet = mk; paras[0].hang = hangOf(el); }
         const add = (node) => {
           if (node.nodeType === 3) { const t = collapse(node.textContent); const cur = paras[paras.length - 1]; if (t.trim() || cur.runs.length) cur.runs.push({ text: tt(node.parentElement, t), ...runStyle(node.parentElement) }); }
-          else if (node.nodeType === 1 && node.tagName === "BR") paras.push(mkPara());
+          else if (node.nodeType === 1 && node.tagName === "BR") paras.push({ ...mkPara(), br: true });
           else if (node.nodeType === 1 && visible(node)) node.childNodes.forEach(add);
         };
         grp.forEach(add);
