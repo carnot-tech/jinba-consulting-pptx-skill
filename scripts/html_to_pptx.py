@@ -69,6 +69,7 @@ def strip_style(shape):
 
 
 def fill_runs(tf, paras, sc, first=True):
+    cont_hang = None  # 直前の箇条のぶら下げ幅。<br> で続く行に同じ左余白を付ける
     for pi, p in enumerate(paras):
         para = tf.paragraphs[0] if (first and pi == 0) else tf.add_paragraph()
         para.alignment = ALIGN.get(p.get("align", "left"), PP_ALIGN.LEFT)
@@ -105,6 +106,14 @@ def fill_runs(tf, paras, sc, first=True):
             else:
                 etree.SubElement(pPr, qn("a:buFont")).set("typeface", SANS)
                 etree.SubElement(pPr, qn("a:buChar")).set("char", bu["char"])
+            cont_hang = hang
+        elif p.get("br") and cont_hang:
+            # 箇条の中の <br> で分かれた行。行頭記号は付けず、左余白だけ1行目の文字の頭に揃える
+            pPr = para._p.get_or_add_pPr()
+            pPr.set("marL", str(int(sc(cont_hang))))
+            pPr.set("indent", "0")
+        else:
+            cont_hang = None
         for r in p["runs"]:
             run = para.add_run()
             run.text = r["text"]
